@@ -1,0 +1,1045 @@
+{
+  "name": "HelpDeskBot",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "ba09d3e5-1b76-4991-b617-5e109a08658d",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        928,
+        2336
+      ],
+      "webhookId": "helpdeskbot-webhook",
+      "credentials": {
+        "telegramApi": {
+          "id": "3TGqU3J3vt6Ogt1e",
+          "name": "Telegram account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normaliza el mensaje recibido y extrae los campos clave.\nconst msg = $input.first().json.message;\nconst telegram_user = String(msg.from.id);\nconst nombre_telegram = (msg.from.first_name || '') + (msg.from.last_name ? ' ' + msg.from.last_name : '');\nconst texto = (msg.text || '').trim();\nconst esComando = texto.startsWith('/');\nconst comando = esComando ? texto.split(' ')[0].toLowerCase() : '';\n\nreturn [{\n  json: {\n    telegram_user,\n    nombre_telegram,\n    texto,\n    esComando,\n    comando,\n    chat_id: msg.chat.id\n  }\n}];"
+      },
+      "id": "bde17aac-78f8-40e8-976c-52b5abcdc872",
+      "name": "Normalizar Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        2336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "14b1c18a-0431-4e7c-87dd-55042fdedbf2",
+      "name": "Buscar Usuario",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        1376,
+        2336
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verifica si el usuario existe y está activo.\n// Trae también la entrada original.\nconst entrada = $('Normalizar Input').first().json;\nconst usuarios = $input.all();\nconst usuario = usuarios.length > 0 ? usuarios[0].json : null;\n\nlet estado;\nif (!usuario || Object.keys(usuario).length === 0) {\n  estado = 'NO_REGISTRADO';\n} else if (String(usuario.activo).toUpperCase() === 'TRUE' || usuario.activo === true) {\n  estado = 'ACTIVO';\n} else {\n  estado = 'INACTIVO';\n}\n\nreturn [{\n  json: {\n    ...entrada,\n    usuario_estado: estado,\n    usuario_nombre: usuario ? usuario.nombre : entrada.nombre_telegram,\n    usuario_rol: usuario ? usuario.rol : 'usuario'\n  }\n}];"
+      },
+      "id": "48844ada-4c14-4a64-95e4-8d60bc805544",
+      "name": "Validar Usuario Activo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1584,
+        2336
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.usuario_estado }}",
+                    "rightValue": "ACTIVO",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Activo"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.usuario_estado }}",
+                    "rightValue": "INACTIVO",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Inactivo"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e069c776-40ea-460a-a20a-a89ab0e7e35a",
+      "name": "Switch Acceso",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1808,
+        2336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "1b3f3dbe-6602-45fd-beeb-224a1032a6f1",
+      "name": "Leer Sesión",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2032,
+        2240
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// MOTOR CONVERSACIONAL - HELPDESKBOT\n// Decide la siguiente pantalla y arma la respuesta\n// ============================================================\nconst entrada = $('Validar Usuario Activo').first().json;\nconst sesiones = $input.all();\nconst sesionActual = (sesiones.length > 0 && Object.keys(sesiones[0].json).length > 0) ? sesiones[0].json : null;\n\nconst pantalla = sesionActual ? (sesionActual.pantalla_actual || 'MENU_PRINCIPAL') : 'MENU_PRINCIPAL';\nlet datos = {};\ntry {\n  datos = sesionActual && sesionActual.datos_temporales ? JSON.parse(sesionActual.datos_temporales) : {};\n} catch (e) {\n  datos = {};\n}\n\nconst texto = entrada.texto;\nconst esComando = entrada.esComando;\nconst comando = entrada.comando;\n\n// ----------- HELPERS DE MENSAJES -----------\nconst MSG_BIENVENIDA = `Hola, soy HelpDeskBot 👋\\n\\nEstoy aquí para ayudarte con solicitudes de soporte\\nde forma rápida y ordenada.\\n\\nPor favor escribe el número de la opción que quieras usar.\\n\\nMenú principal:\\n0. Ayuda\\n1. Crear solicitud\\n2. Consultar estado de solicitud\\n3. Mis solicitudes\\n4. Reportes\\n5. Configuración`;\n\nconst MSG_AYUDA = `ℹ️ Ayuda\\n\\nEnvía el número de la opción que quieras usar.\\nEn cualquier menú puedes escribir 9 para cancelar.\\nUsa /start si te pierdes y quieres volver al inicio.`;\n\nconst MSG_TIPO = `Vamos a crear una solicitud, para lo cual se necesitará de escoger su tipo.\\n\\nSelecciona el tipo:\\n1. Soporte técnico\\n2. Solicitud administrativa\\n3. Consulta general\\n9. Cancelar`;\n\nconst MSG_PRIORIDAD = `¿Qué tan urgente es tu solicitud?\\n\\n1. Alta\\n2. Media\\n3. Baja\\n9. Cancelar`;\n\nconst MSG_DESCRIPCION = `Por favor describe brevemente tu solicitud.\\n(Mínimo 10 caracteres, máximo 500.)\\n\\nEscribe \"cancelar\" si deseas abortar.`;\n\nconst confirmacionMsg = (d) => `Por favor revisa los datos de tu solicitud:\\n\\nTipo: ${d.tipo}\\nPrioridad: ${d.prioridad}\\nDescripción: ${d.descripcion}\\n\\n1. Confirmar y registrar\\n9. Cancelar`;\n\n// ----------- COMANDOS GLOBALES -----------\n// /start o /menu fuerzan el regreso al menú principal\nif (esComando && (comando === '/start' || comando === '/menu' || comando === '/inicio')) {\n  return [{\n    json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id,\n      telegram_user: entrada.telegram_user,\n      mensaje: MSG_BIENVENIDA,\n      nueva_pantalla: 'MENU_PRINCIPAL',\n      nuevos_datos: '{}',\n      log_pantalla: pantalla,\n      log_opcion: texto,\n      log_resultado: 'OK'\n    }\n  }];\n}\n\nif (esComando && comando === '/ayuda') {\n  return [{\n    json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id,\n      telegram_user: entrada.telegram_user,\n      mensaje: MSG_AYUDA,\n      nueva_pantalla: 'MENU_PRINCIPAL',\n      nuevos_datos: '{}',\n      log_pantalla: pantalla,\n      log_opcion: texto,\n      log_resultado: 'OK'\n    }\n  }];\n}\n\n// Cancelación universal en cualquier pantalla del wizard\nif (texto === '9' || texto.toLowerCase() === 'cancelar') {\n  if (pantalla.startsWith('CREAR_') || pantalla === 'CONSULTAR_TICKET') {\n    return [{\n      json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id,\n        telegram_user: entrada.telegram_user,\n        mensaje: '❌ Operación cancelada.\\n\\n' + MSG_BIENVENIDA,\n        nueva_pantalla: 'MENU_PRINCIPAL',\n        nuevos_datos: '{}',\n        log_pantalla: pantalla,\n        log_opcion: texto,\n        log_resultado: 'CANCELADO'\n      }\n    }];\n  }\n}\n\n// ----------- MÁQUINA DE ESTADOS -----------\n\n// PANTALLA: MENU_PRINCIPAL\nif (pantalla === 'MENU_PRINCIPAL') {\n  switch (texto) {\n    case '0':\n      return [{ json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        mensaje: MSG_AYUDA, nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    case '1':\n      return [{ json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        mensaje: MSG_TIPO, nueva_pantalla: 'CREAR_TIPO', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    case '2':\n      return [{ json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        mensaje: 'Por favor envíame el ID del ticket (formato HD-YYYYMMDD-NNNN):',\n        nueva_pantalla: 'CONSULTAR_TICKET', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    case '3':\n      return [{ json: {\n        accion: 'LISTAR_MIS_SOLICITUDES',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    case '4':\n      return [{ json: {\n        accion: 'GENERAR_REPORTE',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    case '5':\n      return [{ json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        mensaje: `⚙️ Configuración\\n\\nUsuario: ${entrada.usuario_nombre}\\nRol: ${entrada.usuario_rol}\\n\\nLa edición de configuración se realiza desde el panel administrativo.\\n\\nEnvía /start para volver al menú.`,\n        nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n      }}];\n    default:\n      return [{ json: {\n        accion: 'RESPONDER_Y_GUARDAR_SESION',\n        chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n        mensaje: '⚠️ Opción no reconocida.\\n\\n' + MSG_BIENVENIDA,\n        nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n        log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_VALIDACION'\n      }}];\n  }\n}\n\n// PANTALLA: CREAR_TIPO\nif (pantalla === 'CREAR_TIPO') {\n  const tipos = { '1': 'Soporte técnico', '2': 'Solicitud administrativa', '3': 'Consulta general' };\n  if (tipos[texto]) {\n    datos.tipo = tipos[texto];\n    return [{ json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n      mensaje: MSG_PRIORIDAD, nueva_pantalla: 'CREAR_PRIORIDAD',\n      nuevos_datos: JSON.stringify(datos),\n      log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n    }}];\n  }\n  return [{ json: {\n    accion: 'RESPONDER_Y_GUARDAR_SESION',\n    chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n    mensaje: '⚠️ Opción inválida.\\n\\n' + MSG_TIPO,\n    nueva_pantalla: 'CREAR_TIPO', nuevos_datos: JSON.stringify(datos),\n    log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_VALIDACION'\n  }}];\n}\n\n// PANTALLA: CREAR_PRIORIDAD\nif (pantalla === 'CREAR_PRIORIDAD') {\n  const prioridades = { '1': 'Alta', '2': 'Media', '3': 'Baja' };\n  if (prioridades[texto]) {\n    datos.prioridad = prioridades[texto];\n    return [{ json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n      mensaje: MSG_DESCRIPCION, nueva_pantalla: 'CREAR_DESCRIPCION',\n      nuevos_datos: JSON.stringify(datos),\n      log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n    }}];\n  }\n  return [{ json: {\n    accion: 'RESPONDER_Y_GUARDAR_SESION',\n    chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n    mensaje: '⚠️ Prioridad inválida.\\n\\n' + MSG_PRIORIDAD,\n    nueva_pantalla: 'CREAR_PRIORIDAD', nuevos_datos: JSON.stringify(datos),\n    log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_VALIDACION'\n  }}];\n}\n\n// PANTALLA: CREAR_DESCRIPCION\nif (pantalla === 'CREAR_DESCRIPCION') {\n  const descripcion = texto;\n  if (descripcion.length < 10 || descripcion.length > 500) {\n    return [{ json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n      mensaje: `⚠️ La descripción debe tener entre 10 y 500 caracteres (recibí ${descripcion.length}).\\n\\n${MSG_DESCRIPCION}`,\n      nueva_pantalla: 'CREAR_DESCRIPCION', nuevos_datos: JSON.stringify(datos),\n      log_pantalla: pantalla, log_opcion: '<descripcion>', log_resultado: 'ERROR_VALIDACION'\n    }}];\n  }\n  datos.descripcion = descripcion;\n  return [{ json: {\n    accion: 'RESPONDER_Y_GUARDAR_SESION',\n    chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n    mensaje: confirmacionMsg(datos),\n    nueva_pantalla: 'CREAR_CONFIRMACION', nuevos_datos: JSON.stringify(datos),\n    log_pantalla: pantalla, log_opcion: '<descripcion>', log_resultado: 'OK'\n  }}];\n}\n\n// PANTALLA: CREAR_CONFIRMACION\nif (pantalla === 'CREAR_CONFIRMACION') {\n  if (texto === '1') {\n    return [{ json: {\n      accion: 'GUARDAR_TICKET',\n      chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n      datos_ticket: datos,\n      nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n      log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n    }}];\n  }\n  return [{ json: {\n    accion: 'RESPONDER_Y_GUARDAR_SESION',\n    chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n    mensaje: '⚠️ Opción inválida. Responde 1 para confirmar o 9 para cancelar.\\n\\n' + confirmacionMsg(datos),\n    nueva_pantalla: 'CREAR_CONFIRMACION', nuevos_datos: JSON.stringify(datos),\n    log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_VALIDACION'\n  }}];\n}\n\n// PANTALLA: CONSULTAR_TICKET\nif (pantalla === 'CONSULTAR_TICKET') {\n  const idTicket = texto.toUpperCase();\n  if (!/^HD-\\d{8}-\\d{4}$/.test(idTicket)) {\n    return [{ json: {\n      accion: 'RESPONDER_Y_GUARDAR_SESION',\n      chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n      mensaje: '⚠️ Formato inválido. El ID debe ser tipo HD-20260427-0034.\\n\\nEscribe 9 para cancelar.',\n      nueva_pantalla: 'CONSULTAR_TICKET', nuevos_datos: '{}',\n      log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_VALIDACION'\n    }}];\n  }\n  return [{ json: {\n    accion: 'CONSULTAR_TICKET',\n    chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n    id_ticket: idTicket,\n    nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n    log_pantalla: pantalla, log_opcion: texto, log_resultado: 'OK'\n  }}];\n}\n\n// FALLBACK\nreturn [{ json: {\n  accion: 'RESPONDER_Y_GUARDAR_SESION',\n  chat_id: entrada.chat_id, telegram_user: entrada.telegram_user,\n  mensaje: MSG_BIENVENIDA, nueva_pantalla: 'MENU_PRINCIPAL', nuevos_datos: '{}',\n  log_pantalla: pantalla, log_opcion: texto, log_resultado: 'ERROR_SISTEMA'\n}}];"
+      },
+      "id": "77ccde23-2f6c-4137-a8cf-54d1f7aa97e5",
+      "name": "Motor Conversacional",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2272,
+        2240
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "GUARDAR_TICKET",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GuardarTicket"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "CONSULTAR_TICKET",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ConsultarTicket"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "LISTAR_MIS_SOLICITUDES",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ListarMis"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "GENERAR_REPORTE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reporte"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "06ef412e-4331-478a-aea0-bab27d948056",
+      "name": "Switch Acción",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        2512,
+        2240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Genera el id_ticket consecutivo del día\nconst datos = $('Motor Conversacional').first().json;\nconst entrada = $('Validar Usuario Activo').first().json;\nconst solicitudes = $input.all().map(i => i.json);\n\nconst hoy = new Date();\nconst yyyy = hoy.getFullYear();\nconst mm = String(hoy.getMonth() + 1).padStart(2, '0');\nconst dd = String(hoy.getDate()).padStart(2, '0');\nconst fechaStr = `${yyyy}${mm}${dd}`;\n\n// Contar tickets del día actual\nconst delDia = solicitudes.filter(s => s.id_ticket && s.id_ticket.startsWith(`HD-${fechaStr}`));\nconst consecutivo = String(delDia.length + 1).padStart(4, '0');\nconst idTicket = `HD-${fechaStr}-${consecutivo}`;\n\nconst fechaCreacion = hoy.toISOString();\n\nreturn [{\n  json: {\n    id_ticket: idTicket,\n    tipo: datos.datos_ticket.tipo,\n    prioridad: datos.datos_ticket.prioridad,\n    descripcion: datos.datos_ticket.descripcion,\n    estado: 'Abierto',\n    creado_por: entrada.telegram_user,\n    fecha_creacion: fechaCreacion,\n    chat_id: datos.chat_id,\n    telegram_user: datos.telegram_user,\n    log_pantalla: datos.log_pantalla,\n    log_opcion: datos.log_opcion,\n    log_resultado: datos.log_resultado,\n    nueva_pantalla: datos.nueva_pantalla,\n    nuevos_datos: datos.nuevos_datos\n  }\n}];"
+      },
+      "id": "3c037364-d39d-45a4-a144-0e8290f92611",
+      "name": "Generar ID Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        1936
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "SOLICITUDES",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id_ticket": "={{ $json.id_ticket }}",
+            "tipo": "={{ $json.tipo }}",
+            "prioridad": "={{ $json.prioridad }}",
+            "descripcion": "={{ $json.descripcion }}",
+            "estado": "={{ $json.estado }}",
+            "creado_por": "={{ $json.creado_por }}",
+            "fecha_creacion": "={{ $json.fecha_creacion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "id_ticket",
+              "displayName": "id_ticket",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tipo",
+              "displayName": "tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prioridad",
+              "displayName": "prioridad",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "descripcion",
+              "displayName": "descripcion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "estado",
+              "displayName": "estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "creado_por",
+              "displayName": "creado_por",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "fecha_creacion",
+              "displayName": "fecha_creacion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9dd7f751-b8bb-4546-87fe-b676b6211949",
+      "name": "Guardar Ticket",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        3232,
+        1936
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Construye el mensaje de éxito y propaga el contexto\nconst t = $input.first().json;\nconst mensaje = `✅ Solicitud registrada con éxito.\\n\\nID: ${t.id_ticket}\\nEstado: ${t.estado}\\n\\nTe notificaremos cuando haya cambios.\\n\\nEscribe /start para volver al menú principal.`;\nreturn [{\n  json: {\n    chat_id: t.chat_id,\n    telegram_user: t.telegram_user,\n    mensaje,\n    nueva_pantalla: 'MENU_PRINCIPAL',\n    nuevos_datos: '{}',\n    log_pantalla: t.log_pantalla,\n    log_opcion: t.log_opcion,\n    log_resultado: t.log_resultado\n  }\n}];"
+      },
+      "id": "88330fd0-2f0f-4a59-8c4e-7cc69b5ad4f6",
+      "name": "Preparar Respuesta Éxito",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3472,
+        1936
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "lookup",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "f1077750-fb8c-4e40-a43d-9753fd791941",
+      "name": "Buscar Ticket",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2752,
+        2128
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Formatea la respuesta de consulta de ticket\nconst datos = $('Motor Conversacional').first().json;\nconst resultados = $input.all();\nconst ticket = (resultados.length > 0 && Object.keys(resultados[0].json).length > 0) ? resultados[0].json : null;\n\nlet mensaje;\nif (!ticket) {\n  mensaje = `❌ No se encontró el ticket ${datos.id_ticket}.\\n\\nVerifica el ID e intenta de nuevo.\\nEscribe /start para volver al menú.`;\n} else {\n  mensaje = `🎫 Ticket ${ticket.id_ticket}\\n\\nTipo: ${ticket.tipo}\\nPrioridad: ${ticket.prioridad}\\nEstado: ${ticket.estado}\\nCreado: ${ticket.fecha_creacion}\\n\\nDescripción: ${ticket.descripcion}\\n\\nEscribe /start para volver al menú.`;\n}\n\nreturn [{\n  json: {\n    chat_id: datos.chat_id,\n    telegram_user: datos.telegram_user,\n    mensaje,\n    nueva_pantalla: 'MENU_PRINCIPAL',\n    nuevos_datos: '{}',\n    log_pantalla: datos.log_pantalla,\n    log_opcion: datos.log_opcion,\n    log_resultado: ticket ? 'OK' : 'ERROR_VALIDACION'\n  }\n}];"
+      },
+      "id": "a91f0a18-d473-4f16-9115-de7bf8aae9f6",
+      "name": "Formatear Consulta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        2128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "119f3e2c-e578-41ab-9cad-83fa4c96411c",
+      "name": "Leer Mis Solicitudes",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2752,
+        2304
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filtra los tickets del usuario y arma listado\nconst datos = $('Motor Conversacional').first().json;\nconst todos = $input.all().map(i => i.json);\nconst mios = todos.filter(t => String(t.creado_por) === String(datos.telegram_user));\n\nlet mensaje;\nif (mios.length === 0) {\n  mensaje = `📋 No tienes solicitudes registradas.\\n\\nEscribe /start para volver al menú.`;\n} else {\n  // Ordenar más recientes primero\n  mios.sort((a, b) => (b.fecha_creacion || '').localeCompare(a.fecha_creacion || ''));\n  const lineas = mios.slice(0, 10).map(t => `• ${t.id_ticket} [${t.estado}] ${t.tipo} - ${t.prioridad}`);\n  mensaje = `📋 Tus solicitudes (últimas ${Math.min(mios.length, 10)}):\\n\\n${lineas.join('\\n')}\\n\\nEscribe /start para volver al menú.`;\n}\n\nreturn [{\n  json: {\n    chat_id: datos.chat_id,\n    telegram_user: datos.telegram_user,\n    mensaje,\n    nueva_pantalla: 'MENU_PRINCIPAL',\n    nuevos_datos: '{}',\n    log_pantalla: datos.log_pantalla,\n    log_opcion: datos.log_opcion,\n    log_resultado: 'OK'\n  }\n}];"
+      },
+      "id": "1b53752d-3423-4d20-9415-ec9c029a9f09",
+      "name": "Formatear Mis Solicitudes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        2304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "1568bfa8-f43b-49b4-9310-d490aa74888d",
+      "name": "Leer Para Reporte",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2752,
+        2480
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Genera reporte agrupado por estado y tipo\nconst datos = $('Motor Conversacional').first().json;\nconst todos = $input.all().map(i => i.json).filter(t => t.id_ticket);\n\nconst porEstado = {};\nconst porTipo = {};\nconst porPrioridad = {};\n\ntodos.forEach(t => {\n  porEstado[t.estado] = (porEstado[t.estado] || 0) + 1;\n  porTipo[t.tipo] = (porTipo[t.tipo] || 0) + 1;\n  porPrioridad[t.prioridad] = (porPrioridad[t.prioridad] || 0) + 1;\n});\n\nconst formatGrupo = (obj) => Object.entries(obj).map(([k, v]) => `  • ${k}: ${v}`).join('\\n') || '  (sin datos)';\n\nconst mensaje = `📊 Reporte de solicitudes\\n\\nTotal: ${todos.length}\\n\\nPor estado:\\n${formatGrupo(porEstado)}\\n\\nPor tipo:\\n${formatGrupo(porTipo)}\\n\\nPor prioridad:\\n${formatGrupo(porPrioridad)}\\n\\nEscribe /start para volver al menú.`;\n\nreturn [{\n  json: {\n    chat_id: datos.chat_id,\n    telegram_user: datos.telegram_user,\n    mensaje,\n    nueva_pantalla: 'MENU_PRINCIPAL',\n    nuevos_datos: '{}',\n    log_pantalla: datos.log_pantalla,\n    log_opcion: datos.log_opcion,\n    log_resultado: 'OK'\n  }\n}];"
+      },
+      "id": "d90d2203-86d7-488f-818c-1b09686e3007",
+      "name": "Formatear Reporte",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        2480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "SESIONES",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "telegram_user": "={{ $json.telegram_user }}",
+            "pantalla_actual": "={{ $json.nueva_pantalla }}",
+            "datos_temporales": "={{ $json.nuevos_datos }}",
+            "ultima_actualizacion": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "telegram_user"
+          ],
+          "schema": [
+            {
+              "id": "telegram_user",
+              "displayName": "telegram_user",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pantalla_actual",
+              "displayName": "pantalla_actual",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "datos_temporales",
+              "displayName": "datos_temporales",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ultima_actualizacion",
+              "displayName": "ultima_actualizacion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d994a578-2a0b-4b3b-9490-a853e2d9e2dd",
+      "name": "Actualizar Sesión",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        3712,
+        2224
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {}
+      },
+      "id": "6e8748f0-e9ed-42b6-83b4-123a93108e9d",
+      "name": "Enviar Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3952,
+        2224
+      ],
+      "webhookId": "d97f5be3-7cab-4108-abb6-b0e30ea792ae",
+      "credentials": {
+        "telegramApi": {
+          "id": "3TGqU3J3vt6Ogt1e",
+          "name": "Telegram account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "LOGS",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ new Date().toISOString() }}",
+            "telegram_user": "={{ $json.telegram_user }}",
+            "pantalla": "={{ $json.log_pantalla }}",
+            "opcion": "={{ $json.log_opcion }}",
+            "resultado": "={{ $json.log_resultado }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "telegram_user",
+              "displayName": "telegram_user",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pantalla",
+              "displayName": "pantalla",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "opcion",
+              "displayName": "opcion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "resultado",
+              "displayName": "resultado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2f43992f-9541-4d47-84a4-6c3a3626dd2f",
+      "name": "Registrar Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        4192,
+        2224
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Normalizar Input').first().json.chat_id }}",
+        "text": "🚫 Tu cuenta está desactivada o no tienes permisos para usar HelpDeskBot.\n\nPor favor contacta al administrador.",
+        "additionalFields": {}
+      },
+      "id": "399b6050-b1cd-43fc-aec2-b5f715ef8286",
+      "name": "Rechazar Inactivo",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2032,
+        2464
+      ],
+      "webhookId": "fb91b8c3-542c-4e76-be6c-b60c855ca46d",
+      "credentials": {
+        "telegramApi": {
+          "id": "3TGqU3J3vt6Ogt1e",
+          "name": "Telegram account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Normalizar Input').first().json.chat_id }}",
+        "text": "👋 Hola. No estás registrado en HelpDeskBot.\n\nPor favor solicita al administrador que te dé de alta antes de usar este servicio.",
+        "additionalFields": {}
+      },
+      "id": "a5cdbc31-51e8-42e3-abf3-f00f4ebbc0d0",
+      "name": "Rechazar No Registrado",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2032,
+        2624
+      ],
+      "webhookId": "05ae0c14-29f4-4955-a826-7d35ac7fc9ba",
+      "credentials": {
+        "telegramApi": {
+          "id": "3TGqU3J3vt6Ogt1e",
+          "name": "Telegram account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": {
+          "__rl": true,
+          "value": "1X11IrsgYogD0unlllwzmhseyX1TfwMt8n0TWiAC7luU",
+          "mode": "id"
+        }
+      },
+      "id": "fce36d24-3e5e-45a5-9f3d-ea43298a3578",
+      "name": "Leer Solicitudes (Consecutivo)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        -704,
+        2080
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "KQoQ2D1PXefyu8ym",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─────────────────────────────────────────────────────────────\n// PREPARAR CONTEXTO FINAL\n//\n// SOLUCIÓN AL BUG CRÍTICO DE DATOS PERDIDOS:\n// Después de que 'Actualizar Sesión' escribe en Google Sheets,\n// el nodo devuelve solo los campos de la hoja SESIONES\n// (telegram_user, pantalla_actual, datos_temporales,\n// ultima_actualizacion). Los campos chat_id, mensaje,\n// log_pantalla, etc. se pierden y los nodos siguientes\n// (Enviar Telegram, Registrar Log) no pueden leerlos.\n//\n// Este nodo actúa como punto de convergencia: guarda el estado\n// completo ANTES de que Actualizar Sesión lo sobreescriba,\n// y los nodos finales lo referencian con\n// $('Preparar Contexto Final').first().json\n// ─────────────────────────────────────────────────────────────\nconst d = $input.first().json;\n\n// Validación de seguridad: chat_id es obligatorio para enviar\nif (!d.chat_id) {\n  throw new Error(`[Preparar Contexto Final] chat_id faltante. Datos recibidos: ${JSON.stringify(d)}`);\n}\n\n// Pasar todo sin modificar — solo actúa como snapshot referenciable\nreturn [{ json: d }];"
+      },
+      "id": "e597266b-42c8-4af4-8f2b-34c27ce97925",
+      "name": "Preparar Contexto Final",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        2368
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar Input": {
+      "main": [
+        [
+          {
+            "node": "Buscar Usuario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Usuario": {
+      "main": [
+        [
+          {
+            "node": "Validar Usuario Activo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Usuario Activo": {
+      "main": [
+        [
+          {
+            "node": "Switch Acceso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Acceso": {
+      "main": [
+        [
+          {
+            "node": "Leer Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rechazar Inactivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Sesión": {
+      "main": [
+        [
+          {
+            "node": "Motor Conversacional",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Motor Conversacional": {
+      "main": [
+        [
+          {
+            "node": "Switch Acción",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Acción": {
+      "main": [
+        [
+          {
+            "node": "Leer Solicitudes (Consecutivo)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Buscar Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leer Mis Solicitudes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leer Para Reporte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generar ID Ticket": {
+      "main": [
+        [
+          {
+            "node": "Guardar Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar Ticket": {
+      "main": [
+        [
+          {
+            "node": "Preparar Respuesta Éxito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Respuesta Éxito": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Ticket": {
+      "main": [
+        [
+          {
+            "node": "Formatear Consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Consulta": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Mis Solicitudes": {
+      "main": [
+        [
+          {
+            "node": "Formatear Mis Solicitudes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Mis Solicitudes": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Para Reporte": {
+      "main": [
+        [
+          {
+            "node": "Formatear Reporte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Reporte": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar Sesión": {
+      "main": [
+        [
+          {
+            "node": "Enviar Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar Telegram": {
+      "main": [
+        [
+          {
+            "node": "Registrar Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Solicitudes (Consecutivo)": {
+      "main": [
+        [
+          {
+            "node": "Generar ID Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Contexto Final": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "9c5cea68-fad0-4315-8a21-2ccb7ebbead3",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "6c7ddce659953aeef111fa77f6f0ae8cc8583ef2cfcf09e0f25b16a817224ede"
+  },
+  "id": "g7iA5kPvElrs3vv0",
+  "tags": [
+    {
+      "updatedAt": "2026-04-28T20:04:44.852Z",
+      "createdAt": "2026-04-28T20:04:44.852Z",
+      "id": "hBfbrWVllUH3Gvp2",
+      "name": "HelpDesk"
+    }
+  ]
+}
